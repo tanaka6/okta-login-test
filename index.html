@@ -36,6 +36,24 @@
       margin-top: 6px;
       min-height: 20px;
     }
+    .bind-ok {
+      background: #e8f5e9;
+      border: 1px solid #81c784;
+      color: #1b5e20;
+      padding: 10px 12px;
+      border-radius: 6px;
+      margin-top: 12px;
+      font-size: 14px;
+    }
+    .bind-ng {
+      background: #ffebee;
+      border: 1px solid #e57373;
+      color: #b71c1c;
+      padding: 10px 12px;
+      border-radius: 6px;
+      margin-top: 12px;
+      font-size: 14px;
+    }
     button {
       padding: 10px 18px;
       font-size: 15px;
@@ -85,6 +103,7 @@
 
   <div id="resultBox" class="box" style="display:none;">
     <h2>取得したトークン / ユーザー情報</h2>
+    <div id="bindingResult"></div>
     <h3>IDトークン（デコード済み）</h3>
     <pre id="idTokenClaims"></pre>
     <h3>アクセストークン（Javaバックエンド送信などに利用）</h3>
@@ -92,12 +111,17 @@
   </div>
 
   <script>
-    // ★ あなたのOkta設定値
     const OKTA_DOMAIN = "https://integrator-4089746.okta.com";
     const CLIENT_ID = "0oa1apyjgr9Os9noX698";
     const REDIRECT_URI = "https://tanaka6.github.io/okta-login-test/";
     const SCOPES = "openid profile email";
-    const ALLOWED_ID = "testid";
+
+    const ID_USER_MAPPINGS = {
+      testid: {
+        expectedEmail: "test@test.test",
+        expectedSub: ""
+      }
+    };
 
     const customIdInput = document.getElementById("customIdInput");
     const idErrorEl = document.getElementById("idError");
@@ -105,10 +129,10 @@
     const loginBtn = document.getElementById("loginBtn");
     const logoutBtn = document.getElementById("logoutBtn");
     const resultBox = document.getElementById("resultBox");
+    const bindingResultEl = document.getElementById("bindingResult");
     const idTokenClaimsEl = document.getElementById("idTokenClaims");
     const accessTokenRawEl = document.getElementById("accessTokenRaw");
 
-    // PKCE用ヘルパー: ランダム文字列生成
     function randomString(length = 64) {
       const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
       const bytes = new Uint8Array(length);
@@ -116,7 +140,6 @@
       return Array.from(bytes, (b) => chars[b % chars.length]).join("");
     }
 
-    // PKCE用ヘルパー: SHA-256 -> base64url
     async function sha256Base64Url(plain) {
       const encoder = new TextEncoder();
       const data = encoder.encode(plain);
@@ -127,7 +150,6 @@
       return btoa(str).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     }
 
-    // JWTペイロードを簡易デコード（表示用）
     function decodeJwtPayload(jwt) {
       const parts = jwt.split(".");
       if (parts.length !== 3) return {};
@@ -141,13 +163,44 @@
       return JSON.parse(jsonStr);
     }
 
-    // ログイン開始（ID確認後に認可エンドポイントへリダイレクト）
+    function evaluateBinding(customId, claims) {
+      const mapping = customId ? ID_USER_MAPPINGS[customId] : null;
+      const sub = claims?.sub || "";
+      const email = claims?.email || "";
+
+      if (!customId || !mapping) {
+        return {
+          ok: false,
+          message: `紐づけ未登録またはID未取得です（入力ID: ${customId || "なし"} / sub: ${sub}）`
+        };
+      }
+
+      if (mapping.expectedSub && mapping.expectedSub !== sub) {
+        return {
+          ok: false,
+          message: `紐づけ不一致（sub）: "${customId}" は "${mapping.expectedSub}" に紐づく想定ですが、実際の sub は "${sub}" です。`
+        };
+      }
+
+      if (mapping.expectedEmail && mapping.expectedEmail.toLowerCase() !== email.toLowerCase()) {
+        return {
+          ok: false,
+          message: `紐づけ不一致（email）: "${customId}" は "${mapping.expectedEmail}" に紐づく想定ですが、実際の email は "${email}" です。`
+        };
+      }
+
+      return {
+        ok: true,
+        message: `紐づけ一致: ID "${customId}" ⇄ Okta sub "${sub}"（email: ${email || "なし"}）`
+      };
+    }
+
     loginBtn.addEventListener("click", async () => {
       const inputId = customIdInput.value.trim();
       idErrorEl.textContent = "";
 
-      if (inputId !== ALLOWED_ID) {
-        idErrorEl.textContent = "IDが一致しません。'testid' を入力してください。";
+      if (!Object.prototype.hasOwnProperty.call(ID_USER_MAPPINGS, inputId)) {
+        idErrorEl.textContent = "登録されていないIDです。'testid' を入力してください。";
         customIdInput.focus();
         return;
       }
@@ -173,7 +226,6 @@
       window.location.href = authUrl.toString();
     });
 
-    // ログアウト（画面上の表示クリア＋Oktaセッション終了）
     logoutBtn.addEventListener("click", () => {
       sessionStorage.removeItem("okta_tokens");
       sessionStorage.removeItem("custom_id");
@@ -186,12 +238,15 @@
       window.location.href = logoutUrl.toString();
     });
 
-    // トークン情報を画面に描画
     function renderTokens(tokens) {
-      const savedId = sessionStorage.getItem("custom_id");
+      const savedId = sessionStorage.getItem("custom_id") || "";
+      const claims = tokens.id_token ? decodeJwtPayload(tokens.id_token) : {};
+      const bindResult = evaluateBinding(savedId, claims);
+
       statusEl.textContent = savedId
         ? `状態: ログイン済み（ID: ${savedId}）`
         : "状態: ログイン済み";
+
       customIdInput.style.display = "none";
       document.querySelector('label[for="customIdInput"]').style.display = "none";
       loginBtn.style.display = "none";
@@ -199,13 +254,15 @@
       logoutBtn.dataset.idToken = tokens.id_token || "";
       resultBox.style.display = "block";
 
+      bindingResultEl.className = bindResult.ok ? "bind-ok" : "bind-ng";
+      bindingResultEl.textContent = bindResult.message;
+
       idTokenClaimsEl.textContent = tokens.id_token
-        ? JSON.stringify(decodeJwtPayload(tokens.id_token), null, 2)
+        ? JSON.stringify(claims, null, 2)
         : "(IDトークンなし)";
       accessTokenRawEl.textContent = tokens.access_token || "(アクセストークンなし)";
     }
 
-    // コールバック（?code=...）処理
     async function handleCallbackIfNeeded() {
       const params = new URLSearchParams(window.location.search);
       const error = params.get("error");
@@ -221,7 +278,6 @@
         const expectedState = sessionStorage.getItem("okta_state");
         const codeVerifier = sessionStorage.getItem("okta_code_verifier");
 
-        // URLから ?code=... を消して見た目をきれいにする
         window.history.replaceState({}, document.title, REDIRECT_URI);
 
         if (!expectedState || returnedState !== expectedState || !codeVerifier) {
