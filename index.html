@@ -13,6 +13,29 @@
       line-height: 1.6;
       color: #222;
     }
+    .field {
+      margin-bottom: 14px;
+    }
+    label {
+      display: block;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    input[type="text"] {
+      width: 100%;
+      max-width: 320px;
+      padding: 10px 12px;
+      font-size: 15px;
+      border: 1px solid #bbb;
+      border-radius: 6px;
+      box-sizing: border-box;
+    }
+    .error {
+      color: #c62828;
+      font-size: 14px;
+      margin-top: 6px;
+      min-height: 20px;
+    }
     button {
       padding: 10px 18px;
       font-size: 15px;
@@ -46,9 +69,16 @@
   <h1>Okta OIDC ログインテスト</h1>
   <p>リダイレクト先: <code>https://tanaka6.github.io/okta-login-test/</code></p>
 
-  <div>
-    <button id="loginBtn">Oktaでログイン</button>
-    <button id="logoutBtn" class="secondary" style="display:none;">ログアウト</button>
+  <div id="idFormBox">
+    <div class="field">
+      <label for="customIdInput">ID入力</label>
+      <input id="customIdInput" type="text" placeholder="testid を入力" autocomplete="off" />
+      <div id="idError" class="error"></div>
+    </div>
+    <div>
+      <button id="loginBtn" type="button">Oktaでログイン</button>
+      <button id="logoutBtn" class="secondary" style="display:none;" type="button">ログアウト</button>
+    </div>
   </div>
 
   <div id="status" class="box">状態: 未ログイン</div>
@@ -67,7 +97,10 @@
     const CLIENT_ID = "0oa1apyjgr9Os9noX698";
     const REDIRECT_URI = "https://tanaka6.github.io/okta-login-test/";
     const SCOPES = "openid profile email";
+    const ALLOWED_ID = "testid";
 
+    const customIdInput = document.getElementById("customIdInput");
+    const idErrorEl = document.getElementById("idError");
     const statusEl = document.getElementById("status");
     const loginBtn = document.getElementById("loginBtn");
     const logoutBtn = document.getElementById("logoutBtn");
@@ -108,8 +141,19 @@
       return JSON.parse(jsonStr);
     }
 
-    // ログイン開始（認可エンドポイントへリダイレクト）
+    // ログイン開始（ID確認後に認可エンドポイントへリダイレクト）
     loginBtn.addEventListener("click", async () => {
+      const inputId = customIdInput.value.trim();
+      idErrorEl.textContent = "";
+
+      if (inputId !== ALLOWED_ID) {
+        idErrorEl.textContent = "IDが一致しません。'testid' を入力してください。";
+        customIdInput.focus();
+        return;
+      }
+
+      sessionStorage.setItem("custom_id", inputId);
+
       const codeVerifier = randomString(64);
       const codeChallenge = await sha256Base64Url(codeVerifier);
       const state = randomString(32);
@@ -132,6 +176,7 @@
     // ログアウト（画面上の表示クリア＋Oktaセッション終了）
     logoutBtn.addEventListener("click", () => {
       sessionStorage.removeItem("okta_tokens");
+      sessionStorage.removeItem("custom_id");
       const idToken = logoutBtn.dataset.idToken;
       const logoutUrl = new URL(`${OKTA_DOMAIN}/oauth2/v1/logout`);
       if (idToken) {
@@ -143,7 +188,12 @@
 
     // トークン情報を画面に描画
     function renderTokens(tokens) {
-      statusEl.textContent = "状態: ログイン済み";
+      const savedId = sessionStorage.getItem("custom_id");
+      statusEl.textContent = savedId
+        ? `状態: ログイン済み（ID: ${savedId}）`
+        : "状態: ログイン済み";
+      customIdInput.style.display = "none";
+      document.querySelector('label[for="customIdInput"]').style.display = "none";
       loginBtn.style.display = "none";
       logoutBtn.style.display = "inline-block";
       logoutBtn.dataset.idToken = tokens.id_token || "";
@@ -218,4 +268,3 @@
   </script>
 </body>
 </html>
-
