@@ -2,29 +2,15 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <title>Okta testid × sub 紐づけテスト</title>
-  <style>
-    body { font-family: sans-serif; max-width: 720px; margin: 24px auto; padding: 0 16px; }
-    .box { border: 1px solid #ccc; border-radius: 6px; padding: 16px; margin-top: 16px; }
-    .ok { background: #eef9f0; border-color: #2e7d32; color: #1b5e20; padding: 12px; border-radius: 4px; }
-    .err { background: #fdecea; border-color: #c62828; color: #b71c1c; padding: 12px; border-radius: 4px; }
-    pre { background: #f5f5f5; padding: 12px; overflow-x: auto; border-radius: 4px; }
-  </style>
+  <title>testid × sub テスト</title>
 </head>
 <body>
-  <h1>固有ID（testid）ログイン検証</h1>
-
-  <label>
-    固有ID:
-    <input id="testidInput" type="text" value="testid" />
-  </label>
+  <input id="testidInput" type="text" value="testid" />
   <button id="loginBtn" type="button">Oktaでログイン</button>
   <button id="logoutBtn" type="button">ログアウト</button>
-
-  <div class="box" id="resultBox">未ログイン</div>
+  <div id="resultBox">未ログイン</div>
 
   <script>
-    // ★ ここに「固有ID => Oktaのsub」の対応表を書く
     const TEST_ID_TO_SUB = {
       "testid": "00u1aggapz17fxhsZ698"
     };
@@ -33,83 +19,88 @@
     const CLIENT_ID = "0oa1apyjgr9Os9noX698";
     const REDIRECT_URI = window.location.origin + window.location.pathname;
 
-    function base64UrlDecode(str) {
-      const base64 = str.replace(/-/g, "+").replace(/_/g, "/");
-      const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
-      return decodeURIComponent(
-        atob(padded)
-          .split("")
-          .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
-          .join("")
-      );
+    function base64Url(bytes) {
+      let s = "";
+      for (const b of bytes) s += String.fromCharCode(b);
+      return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     }
 
-    function parseHashParams() {
-      const hash = window.location.hash.startsWith("#")
-        ? window.location.hash.slice(1)
-        : window.location.hash;
-      return new URLSearchParams(hash);
+    function decodeJwt(token) {
+      const base64 = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+      return JSON.parse(atob(base64));
     }
 
-    function startLogin() {
+    async function makePkce() {
+      const bytes = new Uint8Array(32);
+      crypto.getRandomValues(bytes);
+      const verifier = base64Url(bytes);
+      const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+      return { verifier, challenge: base64Url(new Uint8Array(hash)) };
+    }
+
+    document.getElementById("loginBtn").addEventListener("click", async () => {
       const testid = document.getElementById("testidInput").value.trim();
-      sessionStorage.setItem("pending_testid", testid);
+      sessionStorage.setItem("testid", testid);
 
-      const nonce = crypto.randomUUID();
-      const state = crypto.randomUUID();
-      sessionStorage.setItem("oidc_nonce", nonce);
-      sessionStorage.setItem("oidc_state", state);
+      const { verifier, challenge } = await makePkce();
+      sessionStorage.setItem("verifier", verifier);
 
-      const authUrl = new URL(`${OKTA_DOMAIN}/oauth2/v1/authorize`);
-      authUrl.searchParams.set("client_id", CLIENT_ID);
-      authUrl.searchParams.set("response_type", "id_token token");
-      authUrl.searchParams.set("scope", "openid profile email");
-      authUrl.searchParams.set("redirect_uri", REDIRECT_URI);
-      authUrl.searchParams.set("state", state);
-      authUrl.searchParams.set("nonce", nonce);
+      const url = new URL(`${OKTA_DOMAIN}/oauth2/v1/authorize`);
+      url.searchParams.set("client_id", CLIENT_ID);
+      url.searchParams.set("response_type", "code");
+      url.searchParams.set("scope", "openid");
+      url.searchParams.set("redirect_uri", REDIRECT_URI);
+      url.searchParams.set("state", crypto.randomUUID());
+      url.searchParams.set("code_challenge", challenge);
+      url.searchParams.set("code_challenge_method", "S256");
+      location.href = url.toString();
+    });
 
-      window.location.href = authUrl.toString();
-    }
-
-    function renderResult() {
-      const params = parseHashParams();
-      const idToken = params.get("id_token");
-      if (!idToken) return;
-
-      // URLのハッシュを掃除
-      history.replaceState(null, "", window.location.pathname + window.location.search);
-
-      const parts = idToken.split(".");
-      if (parts.length !== 3) return;
-
-      const claims = JSON.parse(base64UrlDecode(parts[1]));
-      const inputTestId = sessionStorage.getItem("pending_testid") || "testid";
-      const expectedSub = TEST_ID_TO_SUB[inputTestId];
-      const actualSub = claims.sub;
-
-      const isMatched = Boolean(expectedSub) && expectedSub === actualSub;
-
-      document.getElementById("resultBox").innerHTML = `
-        <p><strong>状態:</strong> ログイン済み（ID: ${inputTestId}）</p>
-        <div class="${isMatched ? "ok" : "err"}">
-          ${
-            isMatched
-              ? `紐づけ一致: "${inputTestId}" は sub "${actualSub}" と正しく一致しました。`
-              : `紐づけ不一致: "${inputTestId}" の想定 sub は "${expectedSub || "未登録"}" ですが、実際の sub は "${actualSub}" です。`
-          }
-        </div>
-        <h3>IDトークン（デコード済み）</h3>
-        <pre>${JSON.stringify(claims, null, 2)}</pre>
-      `;
-    }
-
-    document.getElementById("loginBtn").addEventListener("click", startLogin);
     document.getElementById("logoutBtn").addEventListener("click", () => {
       sessionStorage.clear();
       document.getElementById("resultBox").textContent = "ログアウトしました";
     });
 
-    renderResult();
+    (async () => {
+      const params = new URLSearchParams(location.search);
+      const err = params.get("error");
+      if (err) {
+        history.replaceState(null, "", location.pathname);
+        document.getElementById("resultBox").textContent = `エラー: ${err} (${params.get("error_description") || ""})`;
+        return;
+      }
+
+      const code = params.get("code");
+      if (!code) return;
+
+      const verifier = sessionStorage.getItem("verifier") || "";
+      history.replaceState(null, "", location.pathname);
+
+      const res = await fetch(`${OKTA_DOMAIN}/oauth2/v1/token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          client_id: CLIENT_ID,
+          redirect_uri: REDIRECT_URI,
+          code,
+          code_verifier: verifier
+        })
+      });
+
+      const data = await res.json();
+      if (!data.id_token) {
+        document.getElementById("resultBox").textContent = `トークンエラー: ${data.error_description || data.error || res.status}`;
+        return;
+      }
+
+      const claims = decodeJwt(data.id_token);
+      const testid = sessionStorage.getItem("testid") || "testid";
+      const ok = TEST_ID_TO_SUB[testid] === claims.sub;
+      document.getElementById("resultBox").textContent = ok
+        ? `一致: ${testid} = ${claims.sub}`
+        : `不一致: 想定=${TEST_ID_TO_SUB[testid]} / 実際=${claims.sub}`;
+    })();
   </script>
 </body>
 </html>
