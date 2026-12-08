@@ -2,324 +2,114 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Okta Login Test</title>
+  <title>Okta testid × sub 紐づけテスト</title>
   <style>
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      max-width: 720px;
-      margin: 40px auto;
-      padding: 0 16px;
-      line-height: 1.6;
-      color: #222;
-    }
-    .field {
-      margin-bottom: 14px;
-    }
-    label {
-      display: block;
-      font-weight: 600;
-      margin-bottom: 6px;
-    }
-    input[type="text"] {
-      width: 100%;
-      max-width: 320px;
-      padding: 10px 12px;
-      font-size: 15px;
-      border: 1px solid #bbb;
-      border-radius: 6px;
-      box-sizing: border-box;
-    }
-    .error {
-      color: #c62828;
-      font-size: 14px;
-      margin-top: 6px;
-      min-height: 20px;
-    }
-    .bind-ok {
-      background: #e8f5e9;
-      border: 1px solid #81c784;
-      color: #1b5e20;
-      padding: 10px 12px;
-      border-radius: 6px;
-      margin-top: 12px;
-      font-size: 14px;
-    }
-    .bind-ng {
-      background: #ffebee;
-      border: 1px solid #e57373;
-      color: #b71c1c;
-      padding: 10px 12px;
-      border-radius: 6px;
-      margin-top: 12px;
-      font-size: 14px;
-    }
-    button {
-      padding: 10px 18px;
-      font-size: 15px;
-      cursor: pointer;
-      border-radius: 6px;
-      border: 1px solid #0052cc;
-      background: #0052cc;
-      color: #fff;
-      margin-right: 8px;
-    }
-    button.secondary {
-      background: #fff;
-      color: #0052cc;
-    }
-    pre {
-      background: #f5f7fa;
-      padding: 12px;
-      border-radius: 6px;
-      overflow-x: auto;
-      font-size: 13px;
-    }
-    .box {
-      border: 1px solid #ddd;
-      border-radius: 8px;
-      padding: 16px;
-      margin-top: 20px;
-    }
+    body { font-family: sans-serif; max-width: 720px; margin: 24px auto; padding: 0 16px; }
+    .box { border: 1px solid #ccc; border-radius: 6px; padding: 16px; margin-top: 16px; }
+    .ok { background: #eef9f0; border-color: #2e7d32; color: #1b5e20; padding: 12px; border-radius: 4px; }
+    .err { background: #fdecea; border-color: #c62828; color: #b71c1c; padding: 12px; border-radius: 4px; }
+    pre { background: #f5f5f5; padding: 12px; overflow-x: auto; border-radius: 4px; }
   </style>
 </head>
 <body>
-  <h1>Okta OIDC ログインテスト</h1>
-  <p>リダイレクト先: <code>https://tanaka6.github.io/okta-login-test/</code></p>
+  <h1>固有ID（testid）ログイン検証</h1>
 
-  <div id="idFormBox">
-    <div class="field">
-      <label for="customIdInput">ID入力</label>
-      <input id="customIdInput" type="text" placeholder="testid を入力" autocomplete="off" />
-      <div id="idError" class="error"></div>
-    </div>
-    <div>
-      <button id="loginBtn" type="button">Oktaでログイン</button>
-      <button id="logoutBtn" class="secondary" style="display:none;" type="button">ログアウト</button>
-    </div>
-  </div>
+  <label>
+    固有ID:
+    <input id="testidInput" type="text" value="testid" />
+  </label>
+  <button id="loginBtn" type="button">Oktaでログイン</button>
+  <button id="logoutBtn" type="button">ログアウト</button>
 
-  <div id="status" class="box">状態: 未ログイン</div>
-
-  <div id="resultBox" class="box" style="display:none;">
-    <h2>取得したトークン / ユーザー情報</h2>
-    <div id="bindingResult"></div>
-    <h3>IDトークン（デコード済み）</h3>
-    <pre id="idTokenClaims"></pre>
-    <h3>アクセストークン（Javaバックエンド送信などに利用）</h3>
-    <pre id="accessTokenRaw"></pre>
-  </div>
+  <div class="box" id="resultBox">未ログイン</div>
 
   <script>
-    const OKTA_DOMAIN = "https://integrator-4089746.okta.com";
-    const CLIENT_ID = "0oa1apyjgr9Os9noX698";
-    const REDIRECT_URI = "https://tanaka6.github.io/okta-login-test/";
-    const SCOPES = "openid profile email";
-
-    const ID_USER_MAPPINGS = {
-      testid: {
-        expectedSub: "00u1aggapz17fxhsZ698"
-      }
+    // ★ ここに「固有ID => Oktaのsub」の対応表を書く
+    const TEST_ID_TO_SUB = {
+      "testid": "00u1aggapz17fxhsZ698"
     };
 
-    const customIdInput = document.getElementById("customIdInput");
-    const idErrorEl = document.getElementById("idError");
-    const statusEl = document.getElementById("status");
-    const loginBtn = document.getElementById("loginBtn");
-    const logoutBtn = document.getElementById("logoutBtn");
-    const resultBox = document.getElementById("resultBox");
-    const bindingResultEl = document.getElementById("bindingResult");
-    const idTokenClaimsEl = document.getElementById("idTokenClaims");
-    const accessTokenRawEl = document.getElementById("accessTokenRaw");
+    const OKTA_DOMAIN = "https://integrator-4089746.okta.com";
+    const CLIENT_ID = "0oa1apyjgr9Os9noX698";
+    const REDIRECT_URI = window.location.origin + window.location.pathname;
 
-    function randomString(length = 64) {
-      const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
-      const bytes = new Uint8Array(length);
-      crypto.getRandomValues(bytes);
-      return Array.from(bytes, (b) => chars[b % chars.length]).join("");
-    }
-
-    async function sha256Base64Url(plain) {
-      const encoder = new TextEncoder();
-      const data = encoder.encode(plain);
-      const hashBuffer = await crypto.subtle.digest("SHA-256", data);
-      const bytes = new Uint8Array(hashBuffer);
-      let str = "";
-      for (const b of bytes) str += String.fromCharCode(b);
-      return btoa(str).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    }
-
-    function decodeJwtPayload(jwt) {
-      const parts = jwt.split(".");
-      if (parts.length !== 3) return {};
-      const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-      const jsonStr = decodeURIComponent(
-        atob(base64)
+    function base64UrlDecode(str) {
+      const base64 = str.replace(/-/g, "+").replace(/_/g, "/");
+      const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
+      return decodeURIComponent(
+        atob(padded)
           .split("")
           .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
           .join("")
       );
-      return JSON.parse(jsonStr);
     }
 
-    function evaluateBinding(customId, claims) {
-      const mapping = customId ? ID_USER_MAPPINGS[customId] : null;
-      const sub = claims?.sub || "";
-      const email = claims?.email || "";
-
-      if (!customId || !mapping) {
-        return {
-          ok: false,
-          message: `紐づけ未登録またはID未取得です（入力ID: ${customId || "なし"} / sub: ${sub}）`
-        };
-      }
-
-      if (mapping.expectedSub && mapping.expectedSub !== sub) {
-        return {
-          ok: false,
-          message: `紐づけ不一致（sub）: "${customId}" は "${mapping.expectedSub}" に紐づく想定ですが、実際の sub は "${sub}" です。`
-        };
-      }
-
-      if (mapping.expectedEmail && mapping.expectedEmail.toLowerCase() !== email.toLowerCase()) {
-        return {
-          ok: false,
-          message: `紐づけ不一致（email）: "${customId}" は "${mapping.expectedEmail}" に紐づく想定ですが、実際の email は "${email}" です。`
-        };
-      }
-
-      return {
-        ok: true,
-        message: `紐づけ一致: ID "${customId}" ⇄ Okta sub "${sub}"（email: ${email || "なし"}）`
-      };
+    function parseHashParams() {
+      const hash = window.location.hash.startsWith("#")
+        ? window.location.hash.slice(1)
+        : window.location.hash;
+      return new URLSearchParams(hash);
     }
 
-    loginBtn.addEventListener("click", async () => {
-      const inputId = customIdInput.value.trim();
-      idErrorEl.textContent = "";
+    function startLogin() {
+      const testid = document.getElementById("testidInput").value.trim();
+      sessionStorage.setItem("pending_testid", testid);
 
-      if (!Object.prototype.hasOwnProperty.call(ID_USER_MAPPINGS, inputId)) {
-        idErrorEl.textContent = "登録されていないIDです。'testid' を入力してください。";
-        customIdInput.focus();
-        return;
-      }
-
-      sessionStorage.setItem("custom_id", inputId);
-
-      const codeVerifier = randomString(64);
-      const codeChallenge = await sha256Base64Url(codeVerifier);
-      const state = randomString(32);
-
-      sessionStorage.setItem("okta_code_verifier", codeVerifier);
-      sessionStorage.setItem("okta_state", state);
+      const nonce = crypto.randomUUID();
+      const state = crypto.randomUUID();
+      sessionStorage.setItem("oidc_nonce", nonce);
+      sessionStorage.setItem("oidc_state", state);
 
       const authUrl = new URL(`${OKTA_DOMAIN}/oauth2/v1/authorize`);
       authUrl.searchParams.set("client_id", CLIENT_ID);
-      authUrl.searchParams.set("response_type", "code");
-      authUrl.searchParams.set("scope", SCOPES);
+      authUrl.searchParams.set("response_type", "id_token token");
+      authUrl.searchParams.set("scope", "openid profile email");
       authUrl.searchParams.set("redirect_uri", REDIRECT_URI);
       authUrl.searchParams.set("state", state);
-      authUrl.searchParams.set("code_challenge", codeChallenge);
-      authUrl.searchParams.set("code_challenge_method", "S256");
+      authUrl.searchParams.set("nonce", nonce);
 
       window.location.href = authUrl.toString();
-    });
-
-    logoutBtn.addEventListener("click", () => {
-      sessionStorage.removeItem("okta_tokens");
-      sessionStorage.removeItem("custom_id");
-      const idToken = logoutBtn.dataset.idToken;
-      const logoutUrl = new URL(`${OKTA_DOMAIN}/oauth2/v1/logout`);
-      if (idToken) {
-        logoutUrl.searchParams.set("id_token_hint", idToken);
-        logoutUrl.searchParams.set("post_logout_redirect_uri", REDIRECT_URI);
-      }
-      window.location.href = logoutUrl.toString();
-    });
-
-    function renderTokens(tokens) {
-      const savedId = sessionStorage.getItem("custom_id") || "";
-      const claims = tokens.id_token ? decodeJwtPayload(tokens.id_token) : {};
-      const bindResult = evaluateBinding(savedId, claims);
-
-      statusEl.textContent = savedId
-        ? `状態: ログイン済み（ID: ${savedId}）`
-        : "状態: ログイン済み";
-
-      customIdInput.style.display = "none";
-      document.querySelector('label[for="customIdInput"]').style.display = "none";
-      loginBtn.style.display = "none";
-      logoutBtn.style.display = "inline-block";
-      logoutBtn.dataset.idToken = tokens.id_token || "";
-      resultBox.style.display = "block";
-
-      bindingResultEl.className = bindResult.ok ? "bind-ok" : "bind-ng";
-      bindingResultEl.textContent = bindResult.message;
-
-      idTokenClaimsEl.textContent = tokens.id_token
-        ? JSON.stringify(claims, null, 2)
-        : "(IDトークンなし)";
-      accessTokenRawEl.textContent = tokens.access_token || "(アクセストークンなし)";
     }
 
-    async function handleCallbackIfNeeded() {
-      const params = new URLSearchParams(window.location.search);
-      const error = params.get("error");
-      if (error) {
-        statusEl.textContent = `認証エラー: ${error} (${params.get("error_description") || ""})`;
-        return;
-      }
+    function renderResult() {
+      const params = parseHashParams();
+      const idToken = params.get("id_token");
+      if (!idToken) return;
 
-      const code = params.get("code");
-      const returnedState = params.get("state");
+      // URLのハッシュを掃除
+      history.replaceState(null, "", window.location.pathname + window.location.search);
 
-      if (code) {
-        const expectedState = sessionStorage.getItem("okta_state");
-        const codeVerifier = sessionStorage.getItem("okta_code_verifier");
+      const parts = idToken.split(".");
+      if (parts.length !== 3) return;
 
-        window.history.replaceState({}, document.title, REDIRECT_URI);
+      const claims = JSON.parse(base64UrlDecode(parts[1]));
+      const inputTestId = sessionStorage.getItem("pending_testid") || "testid";
+      const expectedSub = TEST_ID_TO_SUB[inputTestId];
+      const actualSub = claims.sub;
 
-        if (!expectedState || returnedState !== expectedState || !codeVerifier) {
-          statusEl.textContent = "エラー: state または PKCE verifier が一致しません。もう一度ログインしてください。";
-          return;
-        }
+      const isMatched = Boolean(expectedSub) && expectedSub === actualSub;
 
-        statusEl.textContent = "状態: トークン交換中...";
-
-        const body = new URLSearchParams({
-          grant_type: "authorization_code",
-          client_id: CLIENT_ID,
-          redirect_uri: REDIRECT_URI,
-          code: code,
-          code_verifier: codeVerifier
-        });
-
-        const res = await fetch(`${OKTA_DOMAIN}/oauth2/v1/token`, {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: body.toString()
-        });
-
-        const data = await res.json();
-        if (!res.ok) {
-          statusEl.textContent = `トークン取得失敗: ${JSON.stringify(data)}`;
-          return;
-        }
-
-        sessionStorage.removeItem("okta_code_verifier");
-        sessionStorage.removeItem("okta_state");
-        sessionStorage.setItem("okta_tokens", JSON.stringify(data));
-        renderTokens(data);
-        return;
-      }
-
-      const saved = sessionStorage.getItem("okta_tokens");
-      if (saved) {
-        renderTokens(JSON.parse(saved));
-      }
+      document.getElementById("resultBox").innerHTML = `
+        <p><strong>状態:</strong> ログイン済み（ID: ${inputTestId}）</p>
+        <div class="${isMatched ? "ok" : "err"}">
+          ${
+            isMatched
+              ? `紐づけ一致: "${inputTestId}" は sub "${actualSub}" と正しく一致しました。`
+              : `紐づけ不一致: "${inputTestId}" の想定 sub は "${expectedSub || "未登録"}" ですが、実際の sub は "${actualSub}" です。`
+          }
+        </div>
+        <h3>IDトークン（デコード済み）</h3>
+        <pre>${JSON.stringify(claims, null, 2)}</pre>
+      `;
     }
 
-    handleCallbackIfNeeded();
+    document.getElementById("loginBtn").addEventListener("click", startLogin);
+    document.getElementById("logoutBtn").addEventListener("click", () => {
+      sessionStorage.clear();
+      document.getElementById("resultBox").textContent = "ログアウトしました";
+    });
+
+    renderResult();
   </script>
 </body>
 </html>
